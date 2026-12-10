@@ -78,3 +78,14 @@ O modo `support_checked` confere também associações diretas pela translação
 - `outputs/`: produtos publicados.
 
 `../radar-storm-tracker/` e `../Documents/` são referências preservadas.
+
+
+## Validação de rastreamento e previsões
+
+Scripts auxiliares de diagnóstico e geração de produtos visuais:
+
+- `python scripts/validate_tracking.py --output-root "outputs/SEU_EVENTO"`
+- `python scripts/evaluate_forecasts.py --output-root "outputs/SEU_EVENTO"`
+- `python scripts/render_visual_products.py --output-root "outputs/SEU_EVENTO"`
+
+A leitura de frames é recursiva para suportar `outputs/<evento>/<timestamp>/`. Informe uma única pasta de evento/sequência; timestamps duplicados são rejeitados para impedir mistura de execuções. Consulte [docs/validation/README_VALIDATION.md](docs/validation/README_VALIDATION.md) para metodologia, saídas e limitações científicas.
