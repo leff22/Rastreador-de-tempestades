@@ -413,9 +413,14 @@ def generate_gif(output_root):
     region_polygon = coverage_geometries[0]
     for geometry in coverage_geometries[1:]:
         region_polygon = region_polygon.union(geometry)
-    west, south, east, north = region_polygon.bounds
+    # Janela regional fixa do Sudeste para este GIF de validação/teste.
+    # A cobertura oficial continua sendo usada para validar os produtos;
+    # aqui ela não precisa determinar a janela de visualização.
+    west, east, south, north = -51.0, -42.5, -26.0, -19.5
+    viewport_polygon = Polygon([(west, south), (east, south), (east, north),
+                                (west, north), (west, south)])
     if not all(math.isfinite(v) for v in (west, south, east, north)) or east <= west or north <= south:
-        raise ValueError("Extensão geográfica inválida nos manifestos.")
+        raise ValueError("Extensão geográfica regional inválida.")
 
     width, height = 1600, 1100
     map_box = (95, 110, 1505, 1000)
@@ -458,7 +463,7 @@ def generate_gif(output_root):
             geometry = shape(core["geometry"])
             area = float(core.get("area_km2", 0) or 0)
             intensity = float(core.get("intensity_max", 0) or 0)
-            if not geometry.intersects(region_polygon) or not (area >= 60.0 or intensity >= 50.0):
+            if not geometry.intersects(viewport_polygon) or not (area >= 60.0 or intensity >= 50.0):
                 continue
             uid = core.get("track_uid")
             if uid is None:
@@ -480,45 +485,64 @@ def generate_gif(output_root):
 
     ranked = sorted(track_stats, key=significance, reverse=True)
     selected_tracks = ranked[:15]
-    stable_labels = {uid: f"N{index:02d}" for index, uid in enumerate(selected_tracks, 1)}
+    stable_labels = {uid: f"Núcleo {index}" for index, uid in enumerate(selected_tracks, 1)}
     stable_colors = {uid: COLORS[(index - 1) % len(COLORS)] for index, uid in enumerate(selected_tracks)}
 
     def draw_cone(draw, core, color):
         """Desenha envelope esquemático a partir do motion causal de três posições."""
         motion = core.get("motion") or {}
-        if motion.get("speed_kmh") is None or motion.get("bearing_deg") is None:
-            return False
+        center = core.get("centroid_lonlat") or {}
         try:
-            speed = float(motion["speed_kmh"])
-            bearing = float(motion["bearing_deg"])
-            coherence = float(motion.get("direction_coherence", 0.0))
-            center = core.get("centroid_lonlat") or {}
             lon0, lat0 = float(center["lon"]), float(center["lat"])
-            if not all(math.isfinite(v) for v in (speed, bearing, coherence, lon0, lat0)) or speed <= 0:
-                return False
+            speed = float(motion["speed_kmh"]) if motion.get("speed_kmh") is not None else None
+            bearing = float(motion["bearing_deg"]) if motion.get("bearing_deg") is not None else None
+            coherence = float(motion.get("direction_coherence", 0.5) or 0.5)
         except (KeyError, TypeError, ValueError):
             return False
 
-        # Larguras ilustrativas: aumentam com o horizonte e com a incerteza
-        # direcional. Não representam intervalo probabilístico calibrado.
+        # Fallback causal: se o campo motion não foi publicado, estima direção
+        # e velocidade somente com as duas últimas posições já observadas.
+        if speed is None or bearing is None:
+            history = core.get("history_lonlat") or []
+            if len(history) < 2:
+                return False
+            try:
+                previous, latest = history[-2], history[-1]
+                t0 = datetime.fromisoformat(previous["timestamp"])
+                t1 = datetime.fromisoformat(latest["timestamp"])
+                minutes = (t1 - t0).total_seconds() / 60.0
+                if minutes <= 0:
+                    return False
+                _, bearing, distance_m = GEOD.inv(
+                    float(previous["lon"]), float(previous["lat"]),
+                    float(latest["lon"]), float(latest["lat"]))
+                speed = distance_m / 1000.0 / (minutes / 60.0)
+            except (KeyError, TypeError, ValueError):
+                return False
+
+        if not all(math.isfinite(v) for v in (speed, bearing, coherence, lon0, lat0)) or speed <= 0:
+            return False
+
+        # Cones mais largos e contrastantes para leitura no recorte regional.
+        # A largura é ilustrativa, não representa intervalo probabilístico.
         left, right, axis = [], [], []
-        for lead, base_half_width in ((20, 4.0), (40, 8.0), (60, 12.0)):
+        for lead, base_half_width in ((20, 8.0), (40, 16.0), (60, 24.0)):
             travel_m = speed * lead / 60.0 * 1000.0
             lon, lat, _ = GEOD.fwd(lon0, lat0, bearing, travel_m)
             axis.append(project((lon, lat)))
-            half_width = (base_half_width + lead * max(0.0, 1.0 - coherence) * 0.12) * 1000.0
+            half_width = (base_half_width + lead * max(0.0, 1.0 - coherence) * 0.18) * 1000.0
             lon_l, lat_l, _ = GEOD.fwd(lon, lat, bearing - 90.0, half_width)
             lon_r, lat_r, _ = GEOD.fwd(lon, lat, bearing + 90.0, half_width)
             left.append(project((lon_l, lat_l)))
             right.append(project((lon_r, lat_r)))
-        polygon = left + list(reversed(right))
+        polygon = [project((lon0, lat0))] + left + list(reversed(right))
         if len(polygon) < 4:
             return False
-        rgba = (*ImageColor.getrgb(color), 42)
-        outline = (*ImageColor.getrgb(color), 210)
+        rgba = (*ImageColor.getrgb(color), 78)
+        outline = (*ImageColor.getrgb(color), 245)
         draw.polygon(polygon, fill=rgba)
-        draw.line(polygon + [polygon[0]], fill=outline, width=3)
-        draw.line([project((lon0, lat0))] + axis, fill=outline, width=2)
+        draw.line(polygon + [polygon[0]], fill=outline, width=4)
+        draw.line([project((lon0, lat0))] + axis, fill=outline, width=3)
         return True
 
     def place_labels(draw, items):
@@ -532,7 +556,7 @@ def generate_gif(output_root):
             anchor = project((center["lon"], center["lat"]))
             area = float(core.get("area_km2", 0) or 0)
             intensity = float(core.get("intensity_max", 0) or 0)
-            label = f"{stable_labels[uid]} | {intensity:.0f} dBZ | {area:.0f} km²"
+            label = stable_labels[uid]
             font = label_font
             bbox = draw.textbbox((0, 0), label, font=font)
             label_w, label_h = bbox[2] - bbox[0] + 16, bbox[3] - bbox[1] + 12
@@ -586,7 +610,7 @@ def generate_gif(output_root):
 
         for feature in basemap.get("features", []):
             geometry = shape(feature["geometry"])
-            if not geometry.intersects(region_polygon):
+            if not geometry.intersects(viewport_polygon):
                 continue
             clipped = geometry.intersection(region_polygon)
             for polygon in clipped_polygon_parts(clipped):
