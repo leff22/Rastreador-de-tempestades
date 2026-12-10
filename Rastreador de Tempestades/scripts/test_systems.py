@@ -258,7 +258,7 @@ class SegmentationTests(unittest.TestCase):
         frame = GeoTiffFrame(Path("synthetic.tif"), "synthetic", START, data, np.ones_like(data, bool),
                              -1, 60, 60, CRS.from_epsg(4326), BoundingBox(-50, -24.6, -49.4, -24),
                              transform, .01, .01, 1, 0, 45)
-        config = replace(DEFAULT_CONFIG, core_min_area_km2=5, storm_min_area_km2=10)
+        config = replace(DEFAULT_CONFIG, core_min_area_km2=5, intense_core_min_area_km2=5, storm_min_area_km2=10)
         detected = detect_storms(frame, config)
         self.assertEqual(len(detected.storms), 1)
         self.assertEqual(len(detected.cores), 2)
