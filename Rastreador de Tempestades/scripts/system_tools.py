@@ -381,70 +381,158 @@ def line_parts(geometry):
 
 
 def generate_gif(output_root):
+    """Render a regional validation GIF with only the most significant convective cores."""
     summary, frames = load_sequence(output_root)
     basemap = json.loads((ROOT / "preview" / "assets" / "brazil-states.geojson").read_text(encoding="utf-8"))
-    images = []
-    width, height = 1000, 1000
+
+    # Validation view: São Paulo state and southern Minas Gerais.
+    west, east = -51.0, -42.5
+    south, north = -26.0, -19.5
+    width, height = 1200, 1000
+    map_box = (70, 105, 1150, 930)
+    map_width, map_height = map_box[2] - map_box[0], map_box[3] - map_box[1]
+
     try:
-        font = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 20)
-        small = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 14)
+        title_font = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 25)
+        label_font = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 17)
+        small_font = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 15)
     except OSError:
-        font = small = ImageFont.load_default()
+        title_font = label_font = small_font = ImageFont.load_default()
+
+    def project(point):
+        lon, lat = point[0], point[1]
+        return (map_box[0] + (lon - west) / (east - west) * map_width,
+                map_box[1] + (north - lat) / (north - south) * map_height)
+
+    def geometry_rings(geometry):
+        if geometry.geom_type == "Polygon":
+            polygons = [geometry]
+        elif geometry.geom_type == "MultiPolygon":
+            polygons = list(geometry.geoms)
+        else:
+            polygons = []
+        return [ring.coords for polygon in polygons for ring in polygon.exterior.coords and [polygon.exterior]]
+
+    images = []
     for folder, _ in frames:
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
         metadata = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
-        (south, west), (north, east) = manifest["bounds"]
+        (raster_south, raster_west), (raster_north, raster_east) = manifest["bounds"]
 
-        def project(point):
-            return ((point[0] - west) / (east - west) * width,
-                    (north - point[1]) / (north - south) * height)
-
-        canvas = Image.new("RGBA", (width, height), "#08111f")
+        canvas = Image.new("RGBA", (width, height), "#f5f7fa")
         draw = ImageDraw.Draw(canvas)
+
+        # Light geographic grid and labels.
+        for lon in np.arange(math.ceil(west), east + 0.01, 1):
+            x = project((lon, south))[0]
+            draw.line((x, map_box[1], x, map_box[3]), fill="#d8dee7", width=1)
+            draw.text((x + 3, map_box[3] + 5), f"{abs(lon):g}°W", fill="#596579", font=small_font)
+        for lat in np.arange(math.ceil(south), north + 0.01, 1):
+            y = project((west, lat))[1]
+            draw.line((map_box[0], y, map_box[2], y), fill="#d8dee7", width=1)
+            draw.text((8, y - 9), f"{lat:g}°S", fill="#596579", font=small_font)
+
+        # Draw state boundaries in the regional extent.
         for feature in basemap["features"]:
-            for ring in rings(feature["geometry"]):
-                draw.line([project(p) for p in ring], fill="#33485e", width=1)
+            geometry = shape(feature["geometry"])
+            if not geometry.intersects(Polygon([(west, south), (east, south),
+                                                (east, north), (west, north)])):
+                continue
+            polygons = [geometry] if geometry.geom_type == "Polygon" else (
+                list(geometry.geoms) if geometry.geom_type == "MultiPolygon" else [])
+            for polygon in polygons:
+                coords = [(x, y) for x, y, *_ in polygon.exterior.coords
+                          if west - 1 <= x <= east + 1 and south - 1 <= y <= north + 1]
+                if len(coords) >= 2:
+                    draw.line([project(point) for point in coords], fill="#aab4c2", width=2)
+
+        # Crop the stored radar raster to the same regional view.
         with Image.open(folder / "radar.png") as source:
-            canvas.alpha_composite(source.convert("RGBA").resize((width, height)))
+            x0 = max(0, int((west - raster_west) / (raster_east - raster_west) * source.width))
+            x1 = min(source.width, int((east - raster_west) / (raster_east - raster_west) * source.width))
+            y0 = max(0, int((raster_north - north) / (raster_north - raster_south) * source.height))
+            y1 = min(source.height, int((raster_north - south) / (raster_north - raster_south) * source.height))
+            if x1 > x0 and y1 > y0:
+                radar = source.crop((x0, y0, x1, y1)).convert("RGBA").resize(
+                    (map_width, map_height), Image.Resampling.BILINEAR)
+                canvas.alpha_composite(radar, (map_box[0], map_box[1]))
+                radar.close()
+
         draw = ImageDraw.Draw(canvas, "RGBA")
-        for core in metadata["cores"]:
-            color = COLORS[(core["core_id"] - 1) % len(COLORS)]
-            for ring in rings(core["geometry"]):
-                draw.line([project(p) for p in ring], fill=color, width=2)
-            if core["trend"]:
-                for ring in rings(core["trend"]["geometry"]):
-                    draw.line([project(p) for p in ring], fill=color, width=2)
-                if core["trend"].get("axis"):
-                    for line in line_parts(core["trend"]["axis"]):
-                        draw.line([project(p) for p in line], fill=color, width=3)
-            center = core["centroid_lonlat"]
-            point = project((center["lon"], center["lat"]))
-            if 0 <= point[0] < width and 70 <= point[1] < height - 55:
-                draw.text(point, str(core["core_id"]), fill="white", font=small,
-                          stroke_width=2, stroke_fill="#08111f")
-        draw.rectangle((0, 0, width, 65), fill="#08111f")
-        draw.text((24, 12), "Nucleos intensos  |  " + metadata["timestamp"].replace("T", " "),
-                  fill="#eef4ff", font=font)
-        draw.rectangle((0, height - 52, width, height), fill="#08111f")
-        cfg = summary["config"]
-        draw.text((24, height - 38),
-                  f"Nucleo >=40 dBZ  /  Trapezio {cfg['corridor_length_km']:g} km  /  Direcao: t, t-1, t-2",
-                  fill="#bacbdd", font=small)
-        coverage = shape(manifest["coverage_polygon"])
-        mask = Image.new("L", (width, height), 0)
-        mask_draw = ImageDraw.Draw(mask)
-        for polygon in ([coverage] if coverage.geom_type == "Polygon" else coverage.geoms):
-            mask_draw.polygon([project(point) for point in polygon.exterior.coords], fill=255)
-            for interior in polygon.interiors:
-                mask_draw.polygon([project(point) for point in interior.coords], fill=0)
-        outside = Image.new("RGBA", (width, height), "#08111f")
-        clipped_canvas = Image.composite(canvas, outside, mask)
-        canvas.close()
-        mask.close()
-        outside.close()
-        canvas = clipped_canvas
+        region_polygon = Polygon([(west, south), (east, south), (east, north), (west, north)])
+
+        # Visual filtering only: all detections remain untouched in GeoJSON and tracking.
+        candidates = []
+        for core in metadata.get("cores", []):
+            geometry = shape(core["geometry"])
+            if not geometry.intersects(region_polygon):
+                continue
+            area = float(core.get("area_km2", 0))
+            intensity = float(core.get("intensity_max", 0))
+            if area >= 60 and intensity >= 40:
+                candidates.append((core, geometry, area, intensity))
+        candidates.sort(key=lambda item: (item[2], item[3]), reverse=True)
+        if candidates:
+            area_cutoff = max(80.0, float(np.percentile([item[2] for item in candidates], 40)))
+            selected = [item for item in candidates if item[2] >= area_cutoff][:8]
+            if not selected:
+                selected = candidates[:4]
+        else:
+            selected = []
+
+        for index, (core, geometry, area, intensity) in enumerate(selected, 1):
+            color = COLORS[(index - 1) % len(COLORS)]
+            minx, miny, maxx, maxy = geometry.bounds
+            # Bounding box follows the visual language of the reference product.
+            upper_left, lower_right = project((minx, maxy)), project((maxx, miny))
+            draw.rectangle((upper_left[0], upper_left[1], lower_right[0], lower_right[1]),
+                           outline=color, width=4)
+            polygons = [geometry] if geometry.geom_type == "Polygon" else (
+                list(geometry.geoms) if geometry.geom_type == "MultiPolygon" else [])
+            for polygon in polygons:
+                draw.line([project(point) for point in polygon.exterior.coords],
+                          fill=color, width=3)
+            trend = core.get("trend")
+            if trend:
+                trend_geometry = shape(trend["geometry"])
+                trend_parts = [trend_geometry] if trend_geometry.geom_type == "Polygon" else (
+                    list(trend_geometry.geoms) if trend_geometry.geom_type == "MultiPolygon" else [])
+                for part in trend_parts:
+                    draw.line([project(point) for point in part.exterior.coords],
+                              fill=color, width=2)
+                if trend.get("axis"):
+                    axis = shape(trend["axis"])
+                    lines = [axis] if axis.geom_type == "LineString" else (
+                        list(axis.geoms) if axis.geom_type == "MultiLineString" else [])
+                    for line in lines:
+                        draw.line([project(point) for point in line.coords], fill=color, width=4)
+
+            # Label is anchored to the selected core; no raw numeric IDs or speed clutter.
+            label = f"Núcleo {index:02d}"
+            text_box = draw.textbbox((0, 0), label, font=label_font)
+            label_w, label_h = text_box[2] - text_box[0], text_box[3] - text_box[1]
+            lx = max(map_box[0], min(upper_left[0], map_box[2] - label_w - 14))
+            ly = max(map_box[1], upper_left[1] - label_h - 14)
+            draw.rectangle((lx, ly, lx + label_w + 14, ly + label_h + 10),
+                           fill=color, outline="#263344", width=1)
+            draw.text((lx + 7, ly + 4), label, fill="#17212d", font=label_font)
+
+        # Header and footer frame the map without covering radar echoes.
+        draw.rectangle((0, 0, width, 78), fill="#ffffff")
+        draw.text((28, 18), "Núcleos convectivos significativos", fill="#17212d", font=title_font)
+        timestamp = metadata["timestamp"].replace("T", " ")[:16]
+        timestamp_box = draw.textbbox((0, 0), timestamp, font=small_font)
+        draw.text((width - (timestamp_box[2] - timestamp_box[0]) - 28, 30),
+                  timestamp, fill="#455468", font=small_font)
+        draw.rectangle((0, 960, width, height), fill="#ffffff")
+        draw.text((28, 968),
+                  f"Visualização regional | Núcleos selecionados: {len(selected)} | "
+                  f"Detecção operacional preservada",
+                  fill="#455468", font=small_font)
+
         images.append(canvas.convert("P", palette=Image.Palette.ADAPTIVE, colors=256))
         canvas.close()
+
     path = Path(output_root) / "core_tracking_preview.gif"
     images[0].save(path, save_all=True, append_images=images[1:],
                    duration=summary["config"]["gif_frame_duration_ms"], loop=0, disposal=2)
