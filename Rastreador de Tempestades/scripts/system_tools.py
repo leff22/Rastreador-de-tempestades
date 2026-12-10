@@ -417,7 +417,7 @@ def generate_gif(output_root):
             geometry = shape(core["geometry"])
             area = float(core.get("area_km2", 0))
             intensity = float(core.get("intensity_max", 0))
-            if geometry.intersects(region_polygon) and area >= 40 and intensity >= 38:
+            if geometry.intersects(region_polygon) and area >= 60 and intensity >= 40:
                 uid = core.get("track_uid")
                 if uid is None:
                     continue
@@ -430,12 +430,28 @@ def generate_gif(output_root):
 
     ranked = sorted(
         track_stats,
-        key=lambda uid: (track_stats[uid]["max_area"] * (1 + max(0, track_stats[uid]["max_intensity"] - 40) / 50),
-                         track_stats[uid]["observations"]),
+        key=lambda uid: (
+            track_stats[uid]["max_area"] *
+            (1 + max(0, track_stats[uid]["max_intensity"] - 40) / 50),
+            track_stats[uid]["observations"],
+        ),
         reverse=True,
     )
-    stable_labels = {uid: f"Núcleo {index:02d}" for index, uid in enumerate(ranked, 1)}
-    stable_colors = {uid: COLORS[(index - 1) % len(COLORS)] for index, uid in enumerate(ranked)}
+
+    # Adaptive visual capacity: retain the original strict significance filter,
+    # then increase the number of displayed tracks gradually as the event grows.
+    # The cap is for map readability only; it never removes operational detections.
+    candidate_count = len(ranked)
+    display_limit = min(12, candidate_count, max(4, 4 + math.ceil(math.sqrt(candidate_count))))
+    selected_tracks = ranked[:display_limit]
+    stable_labels = {
+        uid: f"Núcleo {index:02d}"
+        for index, uid in enumerate(selected_tracks, 1)
+    }
+    stable_colors = {
+        uid: COLORS[(index - 1) % len(COLORS)]
+        for index, uid in enumerate(selected_tracks)
+    }
 
     def draw_cone(draw, core, color):
         """Illustrative 20/40/60-min motion envelope; not a calibrated probability cone."""
