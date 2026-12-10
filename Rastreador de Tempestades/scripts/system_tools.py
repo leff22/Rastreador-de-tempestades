@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 from rasterio.features import geometry_mask
 from rasterio.transform import from_bounds
 from shapely.geometry import Point, Polygon, mapping, shape
