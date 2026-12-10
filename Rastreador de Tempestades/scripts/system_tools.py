@@ -507,60 +507,48 @@ def generate_gif(output_root):
     stable_colors = {uid: COLORS[(index - 1) % len(COLORS)] for index, uid in enumerate(selected_tracks)}
 
     def draw_cone(draw, core, color):
-        """Desenha envelope esquemático a partir do motion causal de três posições."""
-        motion = core.get("motion") or {}
-        center = core.get("centroid_lonlat") or {}
+        """Desenha cone de projeção a partir das duas últimas observações causais."""
+        history = core.get("history_lonlat") or []
+        if len(history) < 2:
+            return False
+        before, current = history[-2], history[-1]
         try:
+            t0 = datetime.fromisoformat(before["timestamp"])
+            t1 = datetime.fromisoformat(current["timestamp"])
+            elapsed_minutes = (t1 - t0).total_seconds() / 60.0
+            if elapsed_minutes <= 0:
+                return False
+            east_m, north_m, distance_m = displacement(before, current)
+            if distance_m <= 0:
+                return False
+            bearing = math.degrees(math.atan2(east_m, north_m)) % 360.0
+            speed_kmh = (distance_m / 1000.0) / (elapsed_minutes / 60.0)
+            center = core.get("centroid_lonlat") or current
             lon0, lat0 = float(center["lon"]), float(center["lat"])
-            speed = float(motion["speed_kmh"]) if motion.get("speed_kmh") is not None else None
-            bearing = float(motion["bearing_deg"]) if motion.get("bearing_deg") is not None else None
-            coherence = float(motion.get("direction_coherence", 0.5) or 0.5)
-        except (KeyError, TypeError, ValueError):
+            if not all(math.isfinite(v) for v in (speed_kmh, bearing, lon0, lat0)):
+                return False
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
             return False
 
-        # Fallback causal: se o campo motion não foi publicado, estima direção
-        # e velocidade somente com as duas últimas posições já observadas.
-        if speed is None or bearing is None:
-            history = core.get("history_lonlat") or []
-            if len(history) < 2:
-                return False
-            try:
-                previous, latest = history[-2], history[-1]
-                t0 = datetime.fromisoformat(previous["timestamp"])
-                t1 = datetime.fromisoformat(latest["timestamp"])
-                minutes = (t1 - t0).total_seconds() / 60.0
-                if minutes <= 0:
-                    return False
-                _, bearing, distance_m = GEOD.inv(
-                    float(previous["lon"]), float(previous["lat"]),
-                    float(latest["lon"]), float(latest["lat"]))
-                speed = distance_m / 1000.0 / (minutes / 60.0)
-            except (KeyError, TypeError, ValueError):
-                return False
-
-        if not all(math.isfinite(v) for v in (speed, bearing, coherence, lon0, lat0)) or speed <= 0:
-            return False
-
-        # Cones mais largos e contrastantes para leitura no recorte regional.
-        # A largura é ilustrativa, não representa intervalo probabilístico.
+        # Mesmo estilo visual do GIF de referência: cone apenas contornado,
+        # com eixo central e larguras ilustrativas, sem preenchimento opaco.
+        half_widths_km = {20: 5.0, 40: 10.0, 60: 16.0}
         left, right, axis = [], [], []
-        for lead, base_half_width in ((20, 8.0), (40, 16.0), (60, 24.0)):
-            travel_m = speed * lead / 60.0 * 1000.0
+        for lead in (20, 40, 60):
+            travel_m = speed_kmh * (lead / 60.0) * 1000.0
             lon, lat, _ = GEOD.fwd(lon0, lat0, bearing, travel_m)
             axis.append(project((lon, lat)))
-            half_width = (base_half_width + lead * max(0.0, 1.0 - coherence) * 0.18) * 1000.0
-            lon_l, lat_l, _ = GEOD.fwd(lon, lat, bearing - 90.0, half_width)
-            lon_r, lat_r, _ = GEOD.fwd(lon, lat, bearing + 90.0, half_width)
+            half_width_m = half_widths_km[lead] * 1000.0
+            lon_l, lat_l, _ = GEOD.fwd(lon, lat, bearing - 90.0, half_width_m)
+            lon_r, lat_r, _ = GEOD.fwd(lon, lat, bearing + 90.0, half_width_m)
             left.append(project((lon_l, lat_l)))
             right.append(project((lon_r, lat_r)))
-        polygon = [project((lon0, lat0))] + left + list(reversed(right))
+        polygon = left + list(reversed(right))
         if len(polygon) < 4:
             return False
-        rgba = (*ImageColor.getrgb(color), 78)
         outline = (*ImageColor.getrgb(color), 245)
-        draw.polygon(polygon, fill=rgba)
-        draw.line(polygon + [polygon[0]], fill=outline, width=4)
-        draw.line([project((lon0, lat0))] + axis, fill=outline, width=3)
+        draw.line(polygon + [polygon[0]], fill=outline, width=3)
+        draw.line([project((lon0, lat0))] + axis, fill=outline, width=2)
         return True
 
     def place_labels(draw, items):
@@ -665,9 +653,15 @@ def generate_gif(output_root):
             float(item[0].get("area_km2", 0) or 0),
             float(item[0].get("intensity_max", 0) or 0)), reverse=True)
         for core, geometry, uid, color in visible_items:
+            # Caixa envolvente retangular como no GIF de referência, mantendo
+            # também o contorno real da geometria detectada.
+            minx, miny, maxx, maxy = geometry.bounds
+            upper_left, lower_right = project((minx, maxy)), project((maxx, miny))
+            draw.rectangle((upper_left[0], upper_left[1], lower_right[0], lower_right[1]),
+                           outline=color, width=3)
             polygons = clipped_polygon_parts(geometry)
             for polygon in polygons:
-                draw.line([project(point) for point in polygon.exterior.coords], fill=color, width=4)
+                draw.line([project(point) for point in polygon.exterior.coords], fill=color, width=3)
             center = core.get("centroid_lonlat") or {"lon": geometry.centroid.x, "lat": geometry.centroid.y}
             px, py = project((center["lon"], center["lat"]))
             draw.ellipse((px - 5, py - 5, px + 5, py + 5), fill=color, outline="#17212d", width=2)
