@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera PNGs por frame e GIF com núcleos, IDs, trilhas, vetores e corredores.
+"""Gera PNGs por frame e GIF com núcleos, IDs, trilhas, cones de projeção e corredores.
 
 Usa radar.png como fundo, além de cells.geojson, tracks.geojson e trends.geojson.
 Não modifica os produtos-base.
@@ -170,10 +170,19 @@ def main():
             speed=float(motion["speed_kmh"]) if motion.get("speed_kmh") is not None else None
             if motion.get("bearing_deg") is not None and speed is not None:
                 bearing=float(motion["bearing_deg"])
-                lon2,lat2,_=GEOD.fwd(lon,lat,bearing,speed/3*1000)
-                ex,ey=xy(lon2,lat2)
-                d.line((px,py,ex,ey),fill=color,width=4)
-                d.polygon([(ex,ey),(ex-9,ey-3),(ex-3,ey-10)],fill=color)
+                left,right,axis=[],[],[]
+                for lead,half_width in ((20,4.0),(40,8.0),(60,12.0)):
+                    travel=speed*lead/60.0*1000.0
+                    lon2,lat2,_=GEOD.fwd(lon,lat,bearing,travel)
+                    axis.append(xy(lon2,lat2))
+                    llon,llat,_=GEOD.fwd(lon2,lat2,bearing-90.0,half_width*1000.0)
+                    rlon,rlat,_=GEOD.fwd(lon2,lat2,bearing+90.0,half_width*1000.0)
+                    left.append(xy(llon,llat))
+                    right.append(xy(rlon,rlat))
+                cone=left+list(reversed(right))
+                d.polygon(cone,fill=(90,170,255,35))
+                d.line(cone+[cone[0]],fill=color,width=3)
+                d.line([(px,py)]+axis,fill=color,width=2)
             label=(f"Núcleo {int(p.get('core_id',0)):02d} | {speed:.0f} km/h"
                    if speed is not None else f"Núcleo {int(p.get('core_id',0)):02d}")
             bb=d.textbbox((0,0),label,font=label_font)
