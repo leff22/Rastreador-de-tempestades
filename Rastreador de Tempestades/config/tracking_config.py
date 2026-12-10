@@ -7,7 +7,7 @@ class TrackingConfig:
     source_name: str = "rainviewer"
     nodata_value: int = -1
     input_interval_minutes: int = 20
-    core_threshold: float = 38.0
+    core_threshold: float = 40.0
     storm_threshold: float = 32.0
     core_min_area_km2: float = 40.0
     storm_min_area_km2: float = 60.0
