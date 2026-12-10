@@ -381,16 +381,17 @@ def line_parts(geometry):
 
 
 def generate_gif(output_root):
-    """Render a regional validation GIF with only the most significant convective cores."""
+    """Render a stable regional validation GIF with labels and motion-projection cones."""
     summary, frames = load_sequence(output_root)
     basemap = json.loads((ROOT / "preview" / "assets" / "brazil-states.geojson").read_text(encoding="utf-8"))
 
-    # Validation view: São Paulo state and southern Minas Gerais.
     west, east = -51.0, -42.5
     south, north = -26.0, -19.5
     width, height = 1200, 1000
     map_box = (70, 105, 1150, 930)
     map_width, map_height = map_box[2] - map_box[0], map_box[3] - map_box[1]
+    max_labels = 8
+    forecast_minutes = (20, 40, 60)
 
     try:
         title_font = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 25)
@@ -404,8 +405,109 @@ def generate_gif(output_root):
         return (map_box[0] + (lon - west) / (east - west) * map_width,
                 map_box[1] + (north - lat) / (north - south) * map_height)
 
-    images = []
+    region_polygon = Polygon([(west, south), (east, south), (east, north), (west, north)])
+
+    # Rank tracks once for the whole sequence, rather than reselecting each frame.
+    # This prevents label identities and the visible population from flickering.
+    track_stats = {}
+    frame_cores = []
     for folder, _ in frames:
+        metadata = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
+        visible = []
+        for core in metadata.get("cores", []):
+            geometry = shape(core["geometry"])
+            area = float(core.get("area_km2", 0))
+            intensity = float(core.get("intensity_max", 0))
+            if geometry.intersects(region_polygon) and area >= 60 and intensity >= 40:
+                uid = core.get("track_uid")
+                if uid is None:
+                    continue
+                visible.append((core, geometry, area, intensity))
+                stats = track_stats.setdefault(uid, {"max_area": 0.0, "max_intensity": 0.0, "observations": 0})
+                stats["max_area"] = max(stats["max_area"], area)
+                stats["max_intensity"] = max(stats["max_intensity"], intensity)
+                stats["observations"] += 1
+        frame_cores.append(visible)
+
+    ranked = sorted(
+        track_stats,
+        key=lambda uid: (track_stats[uid]["max_area"] * (1 + max(0, track_stats[uid]["max_intensity"] - 40) / 50),
+                         track_stats[uid]["observations"]),
+        reverse=True,
+    )[:max_labels]
+    stable_labels = {uid: f"Núcleo {index:02d}" for index, uid in enumerate(ranked, 1)}
+    stable_colors = {uid: COLORS[(index - 1) % len(COLORS)] for index, uid in enumerate(ranked)}
+
+    def draw_cone(draw, core, color):
+        """Illustrative 20/40/60-min motion envelope; not a calibrated probability cone."""
+        motion = core.get("motion")
+        if not motion or motion.get("confidence") != "moderate" or motion.get("support_conflict"):
+            return False
+        if motion.get("uses_future_data") or len(motion.get("source_timestamps", [])) != 3:
+            return False
+        center = core.get("centroid_lonlat")
+        if not center:
+            return False
+        bearing = float(motion["bearing_deg"])
+        speed = max(0.0, float(motion["speed_kmh"]))
+        if speed <= 0:
+            return False
+
+        # Increasing lateral envelope expresses growing positional uncertainty.
+        # Widths are display parameters, not empirically calibrated error bounds.
+        half_widths_km = {20: 5.0, 40: 10.0, 60: 16.0}
+        left, right, axis = [], [], []
+        for lead in forecast_minutes:
+            distance_m = speed * lead / 60 * 1000
+            lon, lat, _ = GEOD.fwd(center["lon"], center["lat"], bearing, distance_m)
+            axis.append(project((lon, lat)))
+            half_width_m = half_widths_km[lead] * 1000
+            lon_l, lat_l, _ = GEOD.fwd(lon, lat, bearing - 90, half_width_m)
+            lon_r, lat_r, _ = GEOD.fwd(lon, lat, bearing + 90, half_width_m)
+            left.append(project((lon_l, lat_l)))
+            right.append(project((lon_r, lat_r)))
+        polygon = left + list(reversed(right))
+        if len(polygon) >= 4:
+            draw.polygon(polygon, fill=(*ImageColor.getrgb(color), 34))
+            draw.line(polygon + [polygon[0]], fill=(*ImageColor.getrgb(color), 150), width=2)
+            draw.line(axis, fill=(*ImageColor.getrgb(color), 210), width=2)
+            for point in axis:
+                radius = 4
+                draw.ellipse((point[0]-radius, point[1]-radius, point[0]+radius, point[1]+radius),
+                             fill=(*ImageColor.getrgb(color), 230))
+        return True
+
+    def place_labels(draw, items):
+        """Greedy screen-space placement with collision scoring and leader lines."""
+        placed = []
+        offsets = [(0, -1), (1, 0), (-1, 0), (0, 1), (1, -1), (-1, -1), (1, 1), (-1, 1),
+                   (2, 0), (-2, 0), (2, -1), (-2, -1), (2, 1), (-2, 1)]
+        for core, geometry, uid, label, color in items:
+            center = core.get("centroid_lonlat") or {"lon": geometry.centroid.x, "lat": geometry.centroid.y}
+            anchor = project((center["lon"], center["lat"]))
+            bbox = draw.textbbox((0, 0), label, font=label_font)
+            label_w, label_h = bbox[2] - bbox[0] + 14, bbox[3] - bbox[1] + 10
+            candidates = []
+            for ox, oy in offsets:
+                cx = anchor[0] + ox * (label_w + 8) - label_w / 2
+                cy = anchor[1] + oy * (label_h + 8) - label_h / 2
+                cx = min(max(map_box[0] + 3, cx), map_box[2] - label_w - 3)
+                cy = min(max(map_box[1] + 3, cy), map_box[3] - label_h - 3)
+                rect = (cx, cy, cx + label_w, cy + label_h)
+                overlap_area = sum(max(0, min(rect[2], p[2]) - max(rect[0], p[0])) *
+                                   max(0, min(rect[3], p[3]) - max(rect[1], p[1])) for p in placed)
+                distance = math.hypot((cx + label_w/2) - anchor[0], (cy + label_h/2) - anchor[1])
+                candidates.append((overlap_area * 1000 + distance, rect))
+            _, rect = min(candidates, key=lambda value: value[0])
+            placed.append(rect)
+            lx, ly, rx, ry = rect
+            target = (min(max(anchor[0], lx), rx), min(max(anchor[1], ly), ry))
+            draw.line((anchor[0], anchor[1], target[0], target[1]), fill="#263344", width=2)
+            draw.rectangle(rect, fill=color, outline="#263344", width=1)
+            draw.text((lx + 7, ly + 4), label, fill="#17212d", font=label_font)
+
+    images = []
+    for frame_index, (folder, _) in enumerate(frames):
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
         metadata = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
         (raster_south, raster_west), (raster_north, raster_east) = manifest["bounds"]
@@ -413,7 +515,6 @@ def generate_gif(output_root):
         canvas = Image.new("RGBA", (width, height), "#f5f7fa")
         draw = ImageDraw.Draw(canvas)
 
-        # Light geographic grid and labels.
         for lon in np.arange(math.ceil(west), east + 0.01, 1):
             x = project((lon, south))[0]
             draw.line((x, map_box[1], x, map_box[3]), fill="#d8dee7", width=1)
@@ -423,21 +524,19 @@ def generate_gif(output_root):
             draw.line((map_box[0], y, map_box[2], y), fill="#d8dee7", width=1)
             draw.text((8, y - 9), f"{lat:g}°S", fill="#596579", font=small_font)
 
-        # Draw state boundaries in the regional extent.
         for feature in basemap["features"]:
             geometry = shape(feature["geometry"])
-            if not geometry.intersects(Polygon([(west, south), (east, south),
-                                                (east, north), (west, north)])):
+            if not geometry.intersects(region_polygon):
                 continue
             polygons = [geometry] if geometry.geom_type == "Polygon" else (
                 list(geometry.geoms) if geometry.geom_type == "MultiPolygon" else [])
             for polygon in polygons:
-                coords = [(x, y) for x, y, *_ in polygon.exterior.coords
-                          if west - 1 <= x <= east + 1 and south - 1 <= y <= north + 1]
-                if len(coords) >= 2:
-                    draw.line([project(point) for point in coords], fill="#aab4c2", width=2)
+                clipped = polygon.intersection(region_polygon)
+                parts = [clipped] if clipped.geom_type == "Polygon" else (
+                    list(clipped.geoms) if clipped.geom_type == "MultiPolygon" else [])
+                for part in parts:
+                    draw.line([project(point) for point in part.exterior.coords], fill="#aab4c2", width=2)
 
-        # Crop the stored radar raster to the same regional view.
         with Image.open(folder / "radar.png") as source:
             x0 = max(0, int((west - raster_west) / (raster_east - raster_west) * source.width))
             x1 = min(source.width, int((east - raster_west) / (raster_east - raster_west) * source.width))
@@ -449,66 +548,34 @@ def generate_gif(output_root):
                 canvas.alpha_composite(radar, (map_box[0], map_box[1]))
                 radar.close()
 
+        # Draw future envelopes beneath current core outlines and labels.
         draw = ImageDraw.Draw(canvas, "RGBA")
-        region_polygon = Polygon([(west, south), (east, south), (east, north), (west, north)])
-
-        # Visual filtering only: all detections remain untouched in GeoJSON and tracking.
-        candidates = []
-        for core in metadata.get("cores", []):
-            geometry = shape(core["geometry"])
-            if not geometry.intersects(region_polygon):
+        visible_items = []
+        cone_count = 0
+        for core, geometry, area, intensity in frame_cores[frame_index]:
+            uid = core.get("track_uid")
+            if uid not in stable_labels:
                 continue
-            area = float(core.get("area_km2", 0))
-            intensity = float(core.get("intensity_max", 0))
-            if area >= 60 and intensity >= 40:
-                candidates.append((core, geometry, area, intensity))
-        candidates.sort(key=lambda item: (item[2], item[3]), reverse=True)
-        if candidates:
-            area_cutoff = max(80.0, float(np.percentile([item[2] for item in candidates], 40)))
-            selected = [item for item in candidates if item[2] >= area_cutoff][:8]
-            if not selected:
-                selected = candidates[:4]
-        else:
-            selected = []
+            color = stable_colors[uid]
+            if draw_cone(draw, core, color):
+                cone_count += 1
+            visible_items.append((core, geometry, uid, stable_labels[uid], color))
 
-        for index, (core, geometry, area, intensity) in enumerate(selected, 1):
-            color = COLORS[(index - 1) % len(COLORS)]
+        # Draw strongest selected cores first; all ranking and labels remain stable.
+        visible_items.sort(key=lambda item: (
+            float(item[0].get("area_km2", 0)), float(item[0].get("intensity_max", 0))), reverse=True)
+        for core, geometry, uid, label, color in visible_items:
             minx, miny, maxx, maxy = geometry.bounds
-            # Bounding box follows the visual language of the reference product.
             upper_left, lower_right = project((minx, maxy)), project((maxx, miny))
             draw.rectangle((upper_left[0], upper_left[1], lower_right[0], lower_right[1]),
                            outline=color, width=4)
             polygons = [geometry] if geometry.geom_type == "Polygon" else (
                 list(geometry.geoms) if geometry.geom_type == "MultiPolygon" else [])
             for polygon in polygons:
-                draw.line([project(point) for point in polygon.exterior.coords],
-                          fill=color, width=3)
-            trend = core.get("trend")
-            if trend:
-                trend_geometry = shape(trend["geometry"])
-                trend_parts = [trend_geometry] if trend_geometry.geom_type == "Polygon" else (
-                    list(trend_geometry.geoms) if trend_geometry.geom_type == "MultiPolygon" else [])
-                for part in trend_parts:
-                    draw.line([project(point) for point in part.exterior.coords],
-                              fill=color, width=2)
-                if trend.get("axis"):
-                    axis = shape(trend["axis"])
-                    lines = [axis] if axis.geom_type == "LineString" else (
-                        list(axis.geoms) if axis.geom_type == "MultiLineString" else [])
-                    for line in lines:
-                        draw.line([project(point) for point in line.coords], fill=color, width=4)
+                draw.line([project(point) for point in polygon.exterior.coords], fill=color, width=3)
 
-            # Label is anchored to the selected core; no raw numeric IDs or speed clutter.
-            label = f"Núcleo {index:02d}"
-            text_box = draw.textbbox((0, 0), label, font=label_font)
-            label_w, label_h = text_box[2] - text_box[0], text_box[3] - text_box[1]
-            lx = max(map_box[0], min(upper_left[0], map_box[2] - label_w - 14))
-            ly = max(map_box[1], upper_left[1] - label_h - 14)
-            draw.rectangle((lx, ly, lx + label_w + 14, ly + label_h + 10),
-                           fill=color, outline="#263344", width=1)
-            draw.text((lx + 7, ly + 4), label, fill="#17212d", font=label_font)
+        place_labels(draw, visible_items)
 
-        # Header and footer frame the map without covering radar echoes.
         draw.rectangle((0, 0, width, 78), fill="#ffffff")
         draw.text((28, 18), "Núcleos convectivos significativos", fill="#17212d", font=title_font)
         timestamp = metadata["timestamp"].replace("T", " ")[:16]
@@ -517,8 +584,8 @@ def generate_gif(output_root):
                   timestamp, fill="#455468", font=small_font)
         draw.rectangle((0, 960, width, height), fill="#ffffff")
         draw.text((28, 968),
-                  f"Visualização regional | Núcleos selecionados: {len(selected)} | "
-                  f"Detecção operacional preservada",
+                  f"Visualização regional | Núcleos: {len(visible_items)} | "
+                  f"Projeções com cone: {cone_count} | Envelope ilustrativo 20–60 min",
                   fill="#455468", font=small_font)
 
         images.append(canvas.convert("P", palette=Image.Palette.ADAPTIVE, colors=256))
