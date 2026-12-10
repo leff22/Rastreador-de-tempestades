@@ -42,7 +42,7 @@ A descoberta de frames é recursiva (`metadata.json` dentro de subpastas), pois 
 - Sem verdade-terreno independente, as métricas de associação/continuidade são diagnósticos internos do sistema, não comprovação da identidade física da célula.
 - A associação temporal combina elegibilidade geométrica com coerência do movimento causal como critério de desempate global. A sobreposição dos núcleos continua sendo o critério de elegibilidade.
 - O GIF principal seleciona no máximo 15 trajetórias: núcleos com área ≥60 km² ou intensidade máxima ≥50 dBZ. A seleção é apenas visual e não remove detecções operacionais.
-- A extensão do GIF é derivada de `coverage_polygon` nos manifestos, preservando a região publicada. Os cones usam `motion` causal estimado com três posições observadas (dois intervalos); sua largura é ilustrativa, não probabilística nem calibrada.
+- O `core_tracking_preview.gif` usa uma janela fixa do Sudeste (longitude -51 a -42,5; latitude -26 a -19,5), apenas para inspeção visual/testes; isso não altera o recorte nem a cobertura dos produtos operacionais. Os rótulos exibem somente `Núcleo 1`, `Núcleo 2` etc. Os cones usam `motion` causal publicado ou, quando ausente, deslocamento entre as duas últimas posições observadas; a largura é ilustrativa, não probabilística nem calibrada.
 
 ## Saídas
 
