@@ -454,40 +454,56 @@ def generate_gif(output_root):
     }
 
     def draw_cone(draw, core, color):
-        """Illustrative 20/40/60-min motion envelope; not a calibrated probability cone."""
-        history = core.get("history_lonlat", [])
+        """Draw a 20/40/60-min outline projection whenever two valid observations exist."""
+        history = core.get("history_lonlat") or []
         if len(history) < 2:
             return False
-        before, current = history[-2], history[-1]
-        elapsed = (datetime.fromisoformat(current["timestamp"]) -
-                   datetime.fromisoformat(before["timestamp"])).total_seconds() / 60
-        if elapsed <= 0:
-            return False
-        east, north, distance = displacement(before, current)
-        speed = distance / elapsed * 0.06
-        if distance < 1000 or speed <= 0 or speed > 180:
-            return False
-        bearing = math.degrees(math.atan2(east, north)) % 360
-        center = core.get("centroid_lonlat") or current
 
-        # Increasing lateral envelope expresses growing positional uncertainty.
-        # Widths are display parameters, not empirically calibrated error bounds.
+        before, current = history[-2], history[-1]
+        try:
+            t0 = datetime.fromisoformat(before["timestamp"])
+            t1 = datetime.fromisoformat(current["timestamp"])
+            elapsed_minutes = (t1 - t0).total_seconds() / 60.0
+            if elapsed_minutes <= 0:
+                return False
+
+            east_m, north_m, distance_m = displacement(before, current)
+            if distance_m <= 0:
+                # With no measurable displacement, direction cannot be inferred
+                # from these observations; do not invent a bearing.
+                return False
+
+            bearing = math.degrees(math.atan2(east_m, north_m)) % 360.0
+            speed_kmh = (distance_m / 1000.0) / (elapsed_minutes / 60.0)
+            center = core.get("centroid_lonlat") or current
+            lon0, lat0 = float(center["lon"]), float(center["lat"])
+            if not (math.isfinite(speed_kmh) and math.isfinite(bearing) and
+                    math.isfinite(lon0) and math.isfinite(lat0)):
+                return False
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            return False
+
+        # Display-only envelope widths; not a calibrated probability interval.
         half_widths_km = {20: 5.0, 40: 10.0, 60: 16.0}
         left, right, axis = [], [], []
         for lead in forecast_minutes:
-            distance_m = speed * lead / 60 * 1000
-            lon, lat, _ = GEOD.fwd(center["lon"], center["lat"], bearing, distance_m)
+            travel_m = speed_kmh * (lead / 60.0) * 1000.0
+            lon, lat, _ = GEOD.fwd(lon0, lat0, bearing, travel_m)
             axis.append(project((lon, lat)))
-            half_width_m = half_widths_km[lead] * 1000
-            lon_l, lat_l, _ = GEOD.fwd(lon, lat, bearing - 90, half_width_m)
-            lon_r, lat_r, _ = GEOD.fwd(lon, lat, bearing + 90, half_width_m)
+            half_width_m = half_widths_km[lead] * 1000.0
+            lon_l, lat_l, _ = GEOD.fwd(lon, lat, bearing - 90.0, half_width_m)
+            lon_r, lat_r, _ = GEOD.fwd(lon, lat, bearing + 90.0, half_width_m)
             left.append(project((lon_l, lat_l)))
             right.append(project((lon_r, lat_r)))
+
         polygon = left + list(reversed(right))
-        if len(polygon) >= 4:
-            # Outline only: no solid fill, preserving radar reflectivity underneath.
-            draw.line(polygon + [polygon[0]], fill=(*ImageColor.getrgb(color), 220), width=2)
-            draw.line(axis, fill=(*ImageColor.getrgb(color), 220), width=2)
+        if len(polygon) < 4:
+            return False
+
+        rgba = (*ImageColor.getrgb(color), 235)
+        # Outline only. Draw the cone and its centerline in the core's color.
+        draw.line(polygon + [polygon[0]], fill=rgba, width=3)
+        draw.line([project((lon0, lat0))] + axis, fill=rgba, width=2)
         return True
 
     def place_labels(draw, items):
