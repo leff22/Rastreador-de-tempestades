@@ -397,28 +397,46 @@ def generate_gif(output_root):
     summary, frames = load_sequence(output_root)
     basemap = json.loads((ROOT / "preview" / "assets" / "brazil-states.geojson").read_text(encoding="utf-8"))
 
-    # A cobertura publicada é a fonte da extensão geográfica. Não usar uma
-    # janela fixa menor que a região monitorada.
-    coverage_geometries = []
-    raster_bounds = []
-    for folder, _ in frames:
-        manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-        coverage = manifest.get("coverage_polygon")
-        if coverage:
-            coverage_geometries.append(shape(coverage))
-        (rs, rw), (rn, re) = manifest["bounds"]
-        raster_bounds.append((rw, rs, re, rn))
-    if not coverage_geometries:
-        raise ValueError("Manifestos sem coverage_polygon; não é seguro inferir o recorte geográfico.")
-    region_polygon = coverage_geometries[0]
-    for geometry in coverage_geometries[1:]:
-        region_polygon = region_polygon.union(geometry)
     # Janela regional fixa do Sudeste para este GIF de validação/teste.
-    # A cobertura oficial continua sendo usada para validar os produtos;
-    # aqui ela não precisa determinar a janela de visualização.
+    # A cobertura operacional não determina o recorte deste produto visual.
     west, east, south, north = -51.0, -42.5, -26.0, -19.5
     viewport_polygon = Polygon([(west, south), (east, south), (east, north),
                                 (west, north), (west, south)])
+    region_polygon = viewport_polygon
+
+    # sequence_summary.json pode conter referências antigas ou frames cuja
+    # publicação foi interrompida. Para o GIF, usar somente frames completos;
+    # nunca deixar um arquivo ausente derrubar a geração inteira.
+    complete_frames = []
+    skipped_frames = []
+    for folder, entry in frames:
+        required = [folder / "metadata.json", folder / "manifest.json", folder / "radar.png"]
+        missing = [path.name for path in required if not path.is_file()]
+        if missing:
+            skipped_frames.append(f"{folder.name} (ausente: {', '.join(missing)})")
+            continue
+        try:
+            manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+            metadata = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
+            bounds = manifest["bounds"]
+            if len(bounds) != 2 or len(bounds[0]) != 2 or len(bounds[1]) != 2:
+                raise ValueError("bounds inválido")
+            (raster_south, raster_west), (raster_north, raster_east) = bounds
+            if raster_east <= raster_west or raster_north <= raster_south:
+                raise ValueError("bounds sem extensão")
+            if not metadata.get("timestamp"):
+                raise ValueError("timestamp ausente em metadata")
+            complete_frames.append((folder, entry))
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
+            skipped_frames.append(f"{folder.name} (manifest/metadata inválido: {error})")
+
+    if skipped_frames:
+        print("[warning] Frames ignorados na geração do GIF:", flush=True)
+        for item in skipped_frames:
+            print(f"  - {item}", flush=True)
+    frames = complete_frames
+    if not frames:
+        raise ValueError("Nenhum frame completo disponível: são necessários metadata.json, manifest.json e radar.png.")
     if not all(math.isfinite(v) for v in (west, south, east, north)) or east <= west or north <= south:
         raise ValueError("Extensão geográfica regional inválida.")
 
