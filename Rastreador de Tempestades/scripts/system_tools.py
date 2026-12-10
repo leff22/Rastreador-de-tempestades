@@ -49,8 +49,20 @@ def validate_outputs(output_root):
             errors.append(f"{label}: geometry escapes coverage polygon")
 
     for folder, entry in frames:
-        metadata = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
-        manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        metadata_path = folder / "metadata.json"
+        manifest_path = folder / "manifest.json"
+        if not metadata_path.is_file():
+            errors.append(f"{folder.name}: missing metadata.json; frame is referenced by sequence_summary.json but was not published completely")
+            continue
+        if not manifest_path.is_file():
+            errors.append(f"{folder.name}: missing manifest.json; frame is referenced by sequence_summary.json but was not published completely")
+            continue
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            errors.append(f"{folder.name}: could not read metadata/manifest ({error})")
+            continue
         timestamp = datetime.fromisoformat(metadata["timestamp"])
         if previous_time and timestamp <= previous_time:
             errors.append(f"{folder.name}: non-increasing timestamp")
