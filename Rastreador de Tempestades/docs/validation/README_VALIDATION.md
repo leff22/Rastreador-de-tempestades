@@ -19,7 +19,10 @@ Execute a partir de qualquer diretório; os caminhos padrão são resolvidos a p
 ```powershell
 python scripts/validate_tracking.py --output-root "outputs\\validacao_20261209_completa"
 python scripts/evaluate_forecasts.py --output-root "outputs\\validacao_20261209_completa"
-python scripts/render_visual_products.py --output-root "outputs\\validacao_20261209_completa"`r`n# GIF operacional com cobertura e cones`r`npython scripts/radar_tracker_cli.py gif
+python scripts/render_visual_products.py --output-root "outputs\\validacao_20261209_completa"
+
+# GIF operacional com cobertura e cones
+python scripts/radar_tracker_cli.py gif
 ```
 
 Os relatórios são gravados em `outputs/validation/tracking` e `outputs/validation/forecast`; os produtos visuais em `outputs/visual`.
