@@ -1,0 +1,15 @@
+
+# Dados e arquivos gerados
+.cache/
+cache/
+outputs/
+outputs_backup_*/
+inputs/rainviewer/
+analise_*.zip
+inventario_repositorio.txt
+
+# Temporários
+__pycache__/
+*.pyc
+.venv/
+.env
