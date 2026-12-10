@@ -236,14 +236,29 @@ class CoreTracker:
         shapes = [transform(shape(c["geometry"]), AREA_TRANSFORM, interleaved=False) for c in current]
         n, m = len(previous), len(current)
         direct, fallback = np.zeros((n, m)), np.zeros((n, m))
+        motion_fit = np.zeros((n, m))
         methods, translations = {}, {}
         for i, p in enumerate(previous):
             elapsed = (timestamp - p["timestamp"]).total_seconds() / 60
+            center = p["core"]["centroid_lonlat"]
+            history_motion = motion_from_history(
+                p["core"]["history_lonlat"], replace(cfg, direction_mode="centroid"))
+            predicted_center = None
+            if history_motion and history_motion["confidence"] == "moderate":
+                lon, lat, _ = GEOD.fwd(
+                    center["lon"], center["lat"], history_motion["bearing_deg"],
+                    history_motion["speed_kmh"] * elapsed / .06)
+                predicted_center = {"lon": lon, "lat": lat}
             for j, c in enumerate(current):
-                distance = displacement(p["core"]["centroid_lonlat"], c["centroid_lonlat"])[2]
+                distance = displacement(center, c["centroid_lonlat"])[2]
                 if distance / elapsed * .06 > cfg.max_centroid_speed_kmh:
                     continue
                 direct[i, j] = overlap(p["shape"], shapes[j])
+                if predicted_center is not None:
+                    residual = displacement(predicted_center, c["centroid_lonlat"])[2] / 1000.0
+                    expected_travel = history_motion["speed_kmh"] * elapsed / 60.0
+                    tolerance = max(12.0, expected_travel * 0.5)
+                    motion_fit[i, j] = math.exp(-residual / tolerance)
         direct[direct < cfg.overlap_threshold] = 0
         parents = {j: list(np.flatnonzero(direct[:, j])) for j in range(m)}
         children = {i: list(np.flatnonzero(direct[i])) for i in range(n)}
@@ -294,7 +309,12 @@ class CoreTracker:
             shared = scores * np.minimum(np.array([p["shape"].area for p in previous])[:, None],
                                         np.array([g.area for g in shapes])[None, :])
             dominance = shared / max(1, shared.max())
-            rows, cols = linear_sum_assignment(-((scores > 0) * (min(n, m) + 1) + dominance))
+            # A sobreposição continua sendo o critério de elegibilidade. A
+            # coerência com o movimento causal entra apenas como desempate
+            # global, reduzindo trocas quando núcleos vizinhos se aproximam.
+            assignment_quality = 0.75 * dominance + 0.25 * motion_fit
+            rows, cols = linear_sum_assignment(
+                -((scores > 0) * (min(n, m) + 1) + assignment_quality))
             assigned = {int(j): int(i) for i, j in zip(rows, cols) if scores[i, j] > 0}
         # Reserve all surviving numbers, including missing tracks and tracks retiring this frame.
         reserved = {p["core"]["core_id"] for p in previous}
