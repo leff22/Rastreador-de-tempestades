@@ -1,0 +1,76 @@
+{
+  "frames": 27,
+  "track_uids": 973,
+  "observations": 1984,
+  "continuity": {
+    "consecutive_same_uid_steps": 1011,
+    "steps_with_causal_motion_forecast": 197,
+    "uid_duplicate_frames": 0,
+    "potential_many_to_one_association_conflicts": 0,
+    "association_methods": {
+      "overlap": 684,
+      "support_translation": 318,
+      "history_translation": 9
+    }
+  },
+  "metrics": {
+    "observed_step_distance_km": {
+      "n": 1011,
+      "mean": 19.570749416194456,
+      "median": 11.373015362090676,
+      "p90": 45.121548661990516,
+      "max": 119.54329897318048
+    },
+    "observed_speed_kmh": {
+      "n": 1011,
+      "mean": 45.529917779178966,
+      "median": 32.763676454012355,
+      "p90": 105.0734190248809,
+      "max": 179.31494845977073
+    },
+    "predicted_speed_kmh": {
+      "n": 197,
+      "mean": 37.694043641590085,
+      "median": 31.591532729419583,
+      "p90": 74.09088051197965,
+      "max": 131.14007717518783
+    },
+    "position_forecast_error_km": {
+      "n": 197,
+      "mean": 21.41273603380203,
+      "median": 13.117362954276679,
+      "p90": 39.34380470749577,
+      "max": 146.4330289885812
+    },
+    "speed_error_kmh": {
+      "n": 197,
+      "mean": 28.88800667872333,
+      "median": 18.340926360979402,
+      "p90": 69.11307102575556,
+      "max": 176.45854955588229
+    },
+    "direction_error_deg": {
+      "n": 197,
+      "mean": 61.38735861145329,
+      "median": 44.66664584416654,
+      "p90": 145.44383294370238,
+      "max": 179.0911042136721
+    }
+  },
+  "thresholds": {
+    "position_error_km": 20.0,
+    "speed_error_kmh": 40.0,
+    "direction_error_deg": 45.0
+  },
+  "skill": {
+    "position_within_threshold_pct": 67.51269035532995,
+    "speed_within_threshold_pct": 76.6497461928934,
+    "direction_within_threshold_pct": 50.76142131979695
+  },
+  "limitations": [
+    "A UID ausente em um frame não é automaticamente uma quebra: o tracker permite lacunas de até 40 min.",
+    "Sem verdade-terreno externa, continuidade e associação são diagnósticos internos, não prova de identidade física.",
+    "A avaliação de posição usa motion emitido no frame anterior e o próximo centro observado; não usa informação futura para gerar a previsão.",
+    "Associações de split/merge devem ser interpretadas pela linhagem, não como troca simples de identidade."
+  ]
+}

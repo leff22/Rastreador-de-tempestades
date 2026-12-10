@@ -1,0 +1,107 @@
+{
+  "horizons_minutes": [
+    20,
+    40,
+    60
+  ],
+  "summary": {
+    "20": {
+      "cases": 165,
+      "position_error_km": {
+        "n": 165,
+        "mean": 13.730682947133669,
+        "median": 11.247593476173208,
+        "p90": 28.51033018587349
+      },
+      "speed_error_kmh": {
+        "n": 165,
+        "mean": 23.859358074828684,
+        "median": 17.243766227515007,
+        "p90": 57.68557237066916
+      },
+      "direction_error_deg": {
+        "n": 165,
+        "mean": 55.85753139779586,
+        "median": 39.48799463120571,
+        "p90": 131.09695807451052
+      },
+      "spatial_iou": {
+        "n": 165,
+        "mean": 0.13443723890078044,
+        "median": 0.12216811300042624,
+        "p90": 0.312160924658837
+      },
+      "trajectory_hit_rate_pct": 40.0
+    },
+    "40": {
+      "cases": 122,
+      "position_error_km": {
+        "n": 122,
+        "mean": 33.29641072683604,
+        "median": 23.943714079562966,
+        "p90": 92.28964261943833
+      },
+      "speed_error_kmh": {
+        "n": 122,
+        "mean": 29.66838339496633,
+        "median": 18.342565934101906,
+        "p90": 65.8780331455343
+      },
+      "direction_error_deg": {
+        "n": 121,
+        "mean": 63.16169459115959,
+        "median": 55.275926879856854,
+        "p90": 144.3998221934458
+      },
+      "spatial_iou": {
+        "n": 122,
+        "mean": 0.05713224685256146,
+        "median": 0.0,
+        "p90": 0.2210376441577738
+      },
+      "trajectory_hit_rate_pct": 18.0327868852459
+    },
+    "60": {
+      "cases": 75,
+      "position_error_km": {
+        "n": 75,
+        "mean": 38.347246876911214,
+        "median": 28.237622926404757,
+        "p90": 78.82113620329974
+      },
+      "speed_error_kmh": {
+        "n": 75,
+        "mean": 22.79116824822906,
+        "median": 15.26647688528914,
+        "p90": 56.20337029369351
+      },
+      "direction_error_deg": {
+        "n": 74,
+        "mean": 56.86160201441248,
+        "median": 45.5821815285116,
+        "p90": 138.56272969309094
+      },
+      "spatial_iou": {
+        "n": 75,
+        "mean": 0.03918030448146364,
+        "median": 0.0,
+        "p90": 0.18244727128890958
+      },
+      "trajectory_hit_rate_pct": 13.333333333333334
+    }
+  },
+  "hit_definition": {
+    "position_error_km_max": 20,
+    "iou_min": 0.1,
+    "direction_error_deg_max": 45
+  },
+  "time_tolerance_minutes": 5,
+  "cases_total": 362,
+  "method": "Forecast is emitted at origin time using only its causal motion metadata; same track_uid at target time is used as the identity match.",
+  "limitations": [
+    "A avaliação exige que o track_uid sobreviva até o frame-alvo; perdas de identidade reduzem a amostra e não são contadas como acerto.",
+    "IoU compara o footprint do núcleo de origem transladado rigidamente com o footprint observado; crescimento, dissipação e deformação afetam a métrica.",
+    "A taxa de acerto usa simultaneamente limites de posição, IoU e direção definidos na linha de comando.",
+    "Sem associação independente/verdade-terreno, métricas por UID podem sofrer viés de identidade."
+  ]
+}
