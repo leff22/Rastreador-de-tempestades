@@ -404,15 +404,6 @@ def generate_gif(output_root):
         return (map_box[0] + (lon - west) / (east - west) * map_width,
                 map_box[1] + (north - lat) / (north - south) * map_height)
 
-    def geometry_rings(geometry):
-        if geometry.geom_type == "Polygon":
-            polygons = [geometry]
-        elif geometry.geom_type == "MultiPolygon":
-            polygons = list(geometry.geoms)
-        else:
-            polygons = []
-        return [ring.coords for polygon in polygons for ring in polygon.exterior.coords and [polygon.exterior]]
-
     images = []
     for folder, _ in frames:
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
