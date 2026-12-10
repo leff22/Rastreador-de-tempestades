@@ -498,8 +498,7 @@ def generate_gif(output_root):
             lon_l, lat_l, _ = GEOD.fwd(lon, lat, bearing - 90.0, half_width)
             lon_r, lat_r, _ = GEOD.fwd(lon, lat, bearing + 90.0, half_width)
             left.append(project((lon_l, lat_l)))
-            right.append(project((lon_r, lat_r))
-            )
+            right.append(project((lon_r, lat_r)))
         polygon = left + list(reversed(right))
         if len(polygon) < 4:
             return False
