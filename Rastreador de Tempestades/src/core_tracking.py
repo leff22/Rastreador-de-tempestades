@@ -14,6 +14,7 @@ from shapely import affinity, transform
 from shapely.geometry import Polygon, mapping, shape
 
 from .storm_detection import AREA_TRANSFORM
+from .storm_tracking import StormSystemTracker, reconcile_motion
 
 GEOD = Geod(ellps="WGS84")
 AREA_INVERSE = Transformer.from_crs(6933, 4326, always_xy=True).transform
@@ -201,6 +202,7 @@ class CoreFrame:
 class CoreTracker:
     def __init__(self, config, registration_cache=None):
         self.config = config
+        self.storm_tracker = StormSystemTracker(config)
         self.active = {}
         self.next_uid = 1
         self.last_timestamp = None
@@ -224,6 +226,7 @@ class CoreTracker:
             raise ValueError("Observation timestamps must increase strictly")
         self.last_timestamp = timestamp
         cfg = self.config
+        storm_motion_by_id = self.storm_tracker.update(detection.storms, timestamp)
         expired = [uid for uid, p in self.active.items()
                    if (timestamp - p["timestamp"]).total_seconds() / 60 > cfg.max_gap_minutes]
         for uid in expired:
@@ -334,6 +337,12 @@ class CoreTracker:
                                   "translation": translations.get((i, j)) if method.endswith("translation") else None},
                      support_detection_id=owner.get(c["cell_id"]))
             c["motion"] = motion_from_history(history, cfg, steps)
+            storm_id = owner.get(c["cell_id"])
+            macro_motion = storm_motion_by_id.get(storm_id)
+            macro_storm = next((s for s in detection.storms if s["detection_id"] == storm_id), None)
+            c["storm_track_uid"] = macro_storm.get("storm_track_uid") if macro_storm else None
+            c["macro_motion"] = macro_motion
+            c["motion"] = reconcile_motion(c["motion"], macro_motion, cfg)
             c["trend"] = trend_geometry(c, c["motion"], cfg)
             used.add(uid)
             self.active[uid] = {"core": c, "shape": shapes[j], "timestamp": timestamp,

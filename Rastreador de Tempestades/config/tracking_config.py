@@ -8,8 +8,8 @@ class TrackingConfig:
     nodata_value: int = -1
     input_interval_minutes: int = 20
     core_threshold: float = 40.0
-    storm_threshold: float = 32.0
-    core_min_area_km2: float = 40.0
+    storm_threshold: float = 35.0
+    core_min_area_km2: float = 10.0
     storm_min_area_km2: float = 60.0
     overlap_threshold: float = 0.10
     fallback_ambiguity_margin: float = 0.10
@@ -19,6 +19,9 @@ class TrackingConfig:
     motion_recent_weight: float = 2.0
     motion_min_coherence: float = 0.85
     motion_min_displacement_km: float = 1.0
+    macro_direction_weight: float = 0.70
+    macro_conflict_angle_deg: float = 75.0
+    macro_conflict_weight: float = 0.90
     use_support_motion: bool = True
     use_history_fallback: bool = True
     support_min_overlap: float = 0.50
@@ -46,6 +49,10 @@ class TrackingConfig:
             raise ValueError("coverage_polygon must be a closed ring with at least four points")
         if any(len(point) != 2 for point in points):
             raise ValueError("coverage_polygon points must be [longitude, latitude]")
+        if not 0 < self.macro_direction_weight <= 1 or not 0 < self.macro_conflict_weight <= 1:
+            raise ValueError("Macro direction weights must be in (0, 1]")
+        if not 0 < self.macro_conflict_angle_deg <= 180:
+            raise ValueError("macro_conflict_angle_deg must be in (0, 180]")
         if self.direction_mode not in ("centroid", "support_checked"):
             raise ValueError("direction_mode must be centroid or support_checked")
         if not 0 < self.support_direction_min_overlap <= 1 or not 0 <= self.support_direction_min_peak_margin <= 1:

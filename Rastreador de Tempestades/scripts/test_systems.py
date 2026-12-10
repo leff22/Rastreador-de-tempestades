@@ -18,6 +18,7 @@ from config import DEFAULT_CONFIG
 from src.geotiff_reader import GeoTiffFrame
 from src.storm_detection import StormDetection, detect_storms, detect_support_areas, polygon_area
 from src.core_tracking import CoreTracker, GEOD, motion_from_history, motion_step, trend_geometry
+from src.storm_tracking import StormSystemTracker, reconcile_motion
 from src.products import _clip_feature, _clip_track, coverage_geometry, render_radar
 from shapely import transform
 from src.storm_detection import AREA_TRANSFORM
@@ -342,6 +343,57 @@ class PublicationTests(unittest.TestCase):
             self.assertLess(int((alpha == 0).sum()), alpha.size)
             self.assertEqual(int((alpha > 0).sum()), stats["rendered_pixels"])
             self.assertGreater(stats["valid_pixels"], 0)
+
+
+
+class MacroStormTrackingTests(unittest.TestCase):
+    def test_macro_heading_guides_cores_inside_same_storm(self):
+        cfg = replace(DEFAULT_CONFIG, storm_threshold=35)
+        tracker = StormSystemTracker(cfg)
+        motions = {}
+        for index, offset in enumerate((0.0, 0.05, 0.10)):
+            moved = storm((-50.0 + offset, -25.0, -49.5 + offset, -24.7))
+            moved["detection_id"] = 1
+            moved["cell_ids"] = [1, 2, 3]
+            motions = tracker.update([moved], START + timedelta(minutes=20 * index))
+        macro = motions[1]
+        self.assertIsNotNone(macro)
+        self.assertAlmostEqual(macro["bearing_deg"], 90, delta=0.2)
+        self.assertEqual(moved["storm_track_uid"], 1)
+        for _core_id in (1, 2, 3):
+            corrected = reconcile_motion(
+                {"bearing_deg": 270.0, "speed_kmh": 20.0, "direction_coherence": 0.95,
+                 "confidence": "moderate"}, macro, cfg
+            )
+            self.assertLess(_angular_test_difference(corrected["bearing_deg"], 90), 20)
+            self.assertEqual(corrected["direction_source"], "macro_storm_blended")
+
+    def test_macro_heading_is_available_before_core_history(self):
+        macro = {"bearing_deg": 135.0, "speed_kmh": 30.0,
+                 "direction_coherence": 0.95, "confidence": "moderate"}
+        corrected = reconcile_motion(None, macro, DEFAULT_CONFIG)
+        self.assertEqual(corrected["bearing_deg"], 135.0)
+        self.assertEqual(corrected["direction_source"], "macro_storm_only")
+
+
+def _angular_test_difference(first, second):
+    return abs((first - second + 180) % 360 - 180)
+
+
+class SmallCoreDetectionTests(unittest.TestCase):
+    def test_small_intense_red_core_below_old_area_cutoff_is_kept(self):
+        data = np.zeros((60, 60), np.float32)
+        data[10:14, 10:14] = 55.0
+        grid = from_origin(-50, -24, .01, .01)
+        frame = GeoTiffFrame(
+            Path("small_red_core.tif"), "small_red_core", START, data, np.ones_like(data, bool),
+            -1, 60, 60, CRS.from_epsg(4326),
+            BoundingBox(-50, -24.6, -49.4, -24), grid, .01, .01, 1, 0, 55
+        )
+        detected = detect_storms(frame, DEFAULT_CONFIG)
+        self.assertEqual(len(detected.cores), 1)
+        self.assertGreaterEqual(detected.cores[0]["intensity_max"], 55)
+        self.assertLess(detected.cores[0]["area_km2"], 40.0)
 
 
 if __name__ == "__main__":
