@@ -18,9 +18,9 @@ class RadarTrackingPipeline:
         path = Path(file_path)
         frame = read_geotiff(path, self.config.nodata_value)
         config = self.config
-        signature = {"version": 3, "size": path.stat().st_size, "mtime_ns": path.stat().st_mtime_ns,
-                     "thresholds": [config.core_threshold, config.storm_threshold],
-                     "areas": [config.core_min_area_km2, config.storm_min_area_km2],
+        signature = {"version": 4, "size": path.stat().st_size, "mtime_ns": path.stat().st_mtime_ns,
+                     "thresholds": [config.core_threshold, config.storm_threshold, config.intense_core_threshold],
+                     "areas": [config.core_min_area_km2, config.intense_core_min_area_km2, config.storm_min_area_km2],
                      "nodata": config.nodata_value}
         fingerprint = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
         cache_path = Path(cache_dir) / (path.stem + ".json") if cache_dir else None

@@ -67,12 +67,17 @@ def detect_storms(frame: GeoTiffFrame, config: TrackingConfig) -> StormDetection
     counts = np.bincount(core_labels.ravel())
     angular_area = abs(frame.transform.a * frame.transform.e - frame.transform.b * frame.transform.d)
     max_pixel_km2 = angular_area * 112.0 ** 2
-    pixel_min = max(1, int(config.core_min_area_km2 / max_pixel_km2))
+    pixel_min = max(1, int(min(config.core_min_area_km2, config.intense_core_min_area_km2) / max_pixel_km2))
     for label_id, section in enumerate(ndimage.find_objects(core_labels), 1):
         if section is None or counts[label_id] < pixel_min:
             continue
+        local = core_labels[section] == label_id
+        intensity_max = float(frame.data[section][local].max())
+        minimum_area = (config.intense_core_min_area_km2
+                        if intensity_max >= config.intense_core_threshold
+                        else config.core_min_area_km2)
         core = _component(frame, core_labels, section, label_id)
-        if core["area_km2"] < config.core_min_area_km2:
+        if core["area_km2"] < minimum_area:
             continue
         local = core_labels[section] == label_id
         outer_id = int(outer_labels[section][local][0])

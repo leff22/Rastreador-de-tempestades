@@ -228,7 +228,8 @@ def export_products(frame, result, config, output_root, render_png=True):
         "crs": "EPSG:4326", "coverage_polygon": coverage_payload,
         "coverage_type": "polygon", "coverage_bounds": raster["bounds"],
         "id_scope": {"core_id": "active_lifetime", "track_uid": "sequence_unique", "cell_id": "frame"},
-        "thresholds_dbz": {"core": config.core_threshold, "storm": config.storm_threshold},
+        "thresholds_dbz": {"core": config.core_threshold, "storm": config.storm_threshold,
+                           "intense_core": config.intense_core_threshold},
         "summary": summary, "support_areas": published_support, "cores": published_cores,
     })
     files = {key: str(folder / name) for key, name in {

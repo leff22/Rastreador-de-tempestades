@@ -9,8 +9,10 @@ class TrackingConfig:
     input_interval_minutes: int = 20
     core_threshold: float = 40.0
     storm_threshold: float = 35.0
-    core_min_area_km2: float = 10.0
+    core_min_area_km2: float = 40.0
     storm_min_area_km2: float = 60.0
+    intense_core_threshold: float = 50.0
+    intense_core_min_area_km2: float = 8.0
     overlap_threshold: float = 0.10
     fallback_ambiguity_margin: float = 0.10
     max_centroid_speed_kmh: float = 180.0
@@ -59,9 +61,13 @@ class TrackingConfig:
             raise ValueError("Invalid support direction quality gates")
         if not 0 < self.storm_threshold < self.core_threshold:
             raise ValueError("storm_threshold must be below core_threshold")
+        if self.intense_core_threshold < self.core_threshold:
+            raise ValueError("intense_core_threshold must be >= core_threshold")
+        if not 0 < self.intense_core_min_area_km2 <= self.core_min_area_km2:
+            raise ValueError("intense_core_min_area_km2 must be positive and <= core_min_area_km2")
         if not 0 < self.overlap_threshold <= 1:
             raise ValueError("overlap_threshold must be in (0, 1]")
-        if min(self.core_min_area_km2, self.storm_min_area_km2,
+        if min(self.core_min_area_km2, self.intense_core_min_area_km2, self.storm_min_area_km2,
                self.max_gap_minutes, self.max_centroid_speed_kmh) <= 0:
             raise ValueError("Areas, gap and speed must be positive")
         if self.motion_history_intervals != 2:
