@@ -390,7 +390,6 @@ def generate_gif(output_root):
     width, height = 1200, 1000
     map_box = (70, 105, 1150, 930)
     map_width, map_height = map_box[2] - map_box[0], map_box[3] - map_box[1]
-    max_labels = 8
     forecast_minutes = (20, 40, 60)
 
     try:
@@ -418,7 +417,7 @@ def generate_gif(output_root):
             geometry = shape(core["geometry"])
             area = float(core.get("area_km2", 0))
             intensity = float(core.get("intensity_max", 0))
-            if geometry.intersects(region_polygon) and area >= 60 and intensity >= 40:
+            if geometry.intersects(region_polygon) and area >= 40 and intensity >= 38:
                 uid = core.get("track_uid")
                 if uid is None:
                     continue
@@ -434,24 +433,26 @@ def generate_gif(output_root):
         key=lambda uid: (track_stats[uid]["max_area"] * (1 + max(0, track_stats[uid]["max_intensity"] - 40) / 50),
                          track_stats[uid]["observations"]),
         reverse=True,
-    )[:max_labels]
+    )
     stable_labels = {uid: f"Núcleo {index:02d}" for index, uid in enumerate(ranked, 1)}
     stable_colors = {uid: COLORS[(index - 1) % len(COLORS)] for index, uid in enumerate(ranked)}
 
     def draw_cone(draw, core, color):
         """Illustrative 20/40/60-min motion envelope; not a calibrated probability cone."""
-        motion = core.get("motion")
-        if not motion or motion.get("confidence") != "moderate" or motion.get("support_conflict"):
+        history = core.get("history_lonlat", [])
+        if len(history) < 2:
             return False
-        if motion.get("uses_future_data") or len(motion.get("source_timestamps", [])) != 3:
+        before, current = history[-2], history[-1]
+        elapsed = (datetime.fromisoformat(current["timestamp"]) -
+                   datetime.fromisoformat(before["timestamp"])).total_seconds() / 60
+        if elapsed <= 0:
             return False
-        center = core.get("centroid_lonlat")
-        if not center:
+        east, north, distance = displacement(before, current)
+        speed = distance / elapsed * 0.06
+        if distance < 1000 or speed <= 0 or speed > 180:
             return False
-        bearing = float(motion["bearing_deg"])
-        speed = max(0.0, float(motion["speed_kmh"]))
-        if speed <= 0:
-            return False
+        bearing = math.degrees(math.atan2(east, north)) % 360
+        center = core.get("centroid_lonlat") or current
 
         # Increasing lateral envelope expresses growing positional uncertainty.
         # Widths are display parameters, not empirically calibrated error bounds.
@@ -468,13 +469,9 @@ def generate_gif(output_root):
             right.append(project((lon_r, lat_r)))
         polygon = left + list(reversed(right))
         if len(polygon) >= 4:
-            draw.polygon(polygon, fill=(*ImageColor.getrgb(color), 34))
-            draw.line(polygon + [polygon[0]], fill=(*ImageColor.getrgb(color), 150), width=2)
-            draw.line(axis, fill=(*ImageColor.getrgb(color), 210), width=2)
-            for point in axis:
-                radius = 4
-                draw.ellipse((point[0]-radius, point[1]-radius, point[0]+radius, point[1]+radius),
-                             fill=(*ImageColor.getrgb(color), 230))
+            # Outline only: no solid fill, preserving radar reflectivity underneath.
+            draw.line(polygon + [polygon[0]], fill=(*ImageColor.getrgb(color), 220), width=2)
+            draw.line(axis, fill=(*ImageColor.getrgb(color), 220), width=2)
         return True
 
     def place_labels(draw, items):
@@ -585,7 +582,7 @@ def generate_gif(output_root):
         draw.rectangle((0, 960, width, height), fill="#ffffff")
         draw.text((28, 968),
                   f"Visualização regional | Núcleos: {len(visible_items)} | "
-                  f"Projeções com cone: {cone_count} | Envelope ilustrativo 20–60 min",
+                  f"Projeções com cone: {cone_count} | Movimento estimado com 2 observações",
                   fill="#455468", font=small_font)
 
         images.append(canvas.convert("P", palette=Image.Palette.ADAPTIVE, colors=256))
